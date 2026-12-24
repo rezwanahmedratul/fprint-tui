@@ -6,7 +6,7 @@ use ratatui::Frame;
 
 use crate::app::{App, Modal, ToastKind};
 use crate::fprintd::VerifyTarget;
-use crate::model::{Finger, FingerSlot, Hand};
+use crate::model::{Finger, FingerPresence, FingerSlot, Hand};
 
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
@@ -249,8 +249,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             total_stages,
             status,
             finished_error,
-            finger_needed,
-            finger_present,
+            presence,
         } => {
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -293,11 +292,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Some(r) => r.scan_type.prompt(),
                 None => "Scan your finger",
             };
-            let presence = presence_label(*finger_needed, *finger_present);
+            let presence_text = presence_label(*presence);
             let info = Paragraph::new(Line::from(vec![
                 Span::raw(prompt_text),
                 Span::raw("  •  "),
-                Span::styled(presence, Style::default().fg(Color::Yellow)),
+                Span::styled(presence_text, Style::default().fg(Color::Yellow)),
             ]))
             .alignment(Alignment::Center)
             .wrap(Wrap { trim: true });
@@ -330,8 +329,7 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
             matched_slot,
             status,
             finished_error,
-            finger_needed,
-            finger_present,
+            presence,
         } => {
             let title = match target {
                 VerifyTarget::Finger(slot) => format!(" Verify: {} ", slot.label()),
@@ -362,11 +360,11 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
                 Some(r) => r.scan_type.prompt(),
                 None => "Scan your finger",
             };
-            let presence = presence_label(*finger_needed, *finger_present);
+            let presence_text = presence_label(*presence);
             let info = Paragraph::new(Line::from(vec![
                 Span::raw(prompt_text),
                 Span::raw("  •  "),
-                Span::styled(presence, Style::default().fg(Color::Yellow)),
+                Span::styled(presence_text, Style::default().fg(Color::Yellow)),
             ]))
             .alignment(Alignment::Center)
             .wrap(Wrap { trim: true });
@@ -468,10 +466,10 @@ fn render_modal(frame: &mut Frame, area: Rect, app: &App, modal: &Modal) {
     }
 }
 
-fn presence_label(finger_needed: bool, finger_present: bool) -> &'static str {
-    if finger_present {
+fn presence_label(presence: FingerPresence) -> &'static str {
+    if presence.present {
         "Finger detected"
-    } else if finger_needed {
+    } else if presence.needed {
         "Waiting for finger"
     } else {
         "Lift finger / preparing"

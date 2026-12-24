@@ -1,10 +1,10 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Hand {
     Left,
     Right,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Finger {
     Thumb,
     Index,
@@ -13,7 +13,7 @@ pub enum Finger {
     Little,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FingerSlot {
     pub hand: Hand,
     pub finger: Finger,
@@ -149,6 +149,12 @@ pub struct ReaderInfo {
     pub name: String,
     pub scan_type: ScanType,
     pub num_enroll_stages: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FingerPresence {
+    pub needed: bool,
+    pub present: bool,
 }
 
 #[cfg(test)]

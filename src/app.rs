@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::fprintd::{BackendCommand, FprintEvent, VerifyTarget};
 use crate::messages::{enroll_status_message, error_message, verify_status_message};
-use crate::model::{Finger, FingerSlot, Hand, ReaderInfo};
+use crate::model::{Finger, FingerPresence, FingerSlot, Hand, ReaderInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastKind {
@@ -34,16 +34,14 @@ pub enum Modal {
         total_stages: u32,
         status: String,
         finished_error: bool,
-        finger_needed: bool,
-        finger_present: bool,
+        presence: FingerPresence,
     },
     Verify {
         target: VerifyTarget,
         matched_slot: Option<FingerSlot>,
         status: String,
         finished_error: bool,
-        finger_needed: bool,
-        finger_present: bool,
+        presence: FingerPresence,
     },
     Confirm {
         action: ConfirmAction,
@@ -54,7 +52,7 @@ pub enum Modal {
 
 pub struct App {
     pub reader: Option<ReaderInfo>,
-    pub enrolled: BTreeSet<String>,
+    pub enrolled: BTreeSet<FingerSlot>,
     pub selected: FingerSlot,
     pub modal: Option<Modal>,
     pub toast: Option<Toast>,
@@ -84,11 +82,22 @@ impl App {
     }
 
     pub fn is_enrolled(&self, slot: FingerSlot) -> bool {
-        self.enrolled.contains(slot.as_fprintd_name())
+        self.enrolled.contains(&slot)
     }
 
     pub fn enrolled_count(&self) -> usize {
         self.enrolled.len()
+    }
+
+    fn require_reader(&mut self) -> bool {
+        if self.reader.is_none() {
+            self.toast = Some(Toast {
+                kind: ToastKind::Error,
+                message: "No reader connected. Press R to retry.".to_string(),
+            });
+            return false;
+        }
+        true
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<BackendCommand> {
@@ -179,8 +188,7 @@ impl App {
                     total_stages,
                     status: "Removing old print and starting enrollment…".to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
                 vec![BackendCommand::ConfirmReenrollDeleteAndStart { slot }]
             }
@@ -201,11 +209,7 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.move_up(),
             KeyCode::Down | KeyCode::Char('j') => self.selected = self.selected.move_down(),
             KeyCode::Enter | KeyCode::Char('e') => {
-                if self.reader.is_none() {
-                    self.toast = Some(Toast {
-                        kind: ToastKind::Error,
-                        message: "No reader connected. Press R to retry.".to_string(),
-                    });
+                if !self.require_reader() {
                     return vec![];
                 }
                 let slot = self.selected;
@@ -218,17 +222,12 @@ impl App {
                     total_stages,
                     status: "Starting enrollment…".to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
                 return vec![BackendCommand::StartEnroll { slot }];
             }
             KeyCode::Char('v') => {
-                if self.reader.is_none() {
-                    self.toast = Some(Toast {
-                        kind: ToastKind::Error,
-                        message: "No reader connected. Press R to retry.".to_string(),
-                    });
+                if !self.require_reader() {
                     return vec![];
                 }
                 if !self.is_enrolled(self.selected) {
@@ -246,17 +245,12 @@ impl App {
                     matched_slot: None,
                     status: "Starting verification…".to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
                 return vec![BackendCommand::StartVerify { target }];
             }
             KeyCode::Char('V') => {
-                if self.reader.is_none() {
-                    self.toast = Some(Toast {
-                        kind: ToastKind::Error,
-                        message: "No reader connected. Press R to retry.".to_string(),
-                    });
+                if !self.require_reader() {
                     return vec![];
                 }
                 if self.enrolled.is_empty() {
@@ -274,8 +268,7 @@ impl App {
                     matched_slot: None,
                     status: "Starting verification…".to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
                 return vec![BackendCommand::StartVerify { target }];
             }
@@ -326,10 +319,7 @@ impl App {
         match event {
             FprintEvent::Loaded { reader, enrolled } => {
                 self.reader = Some(reader);
-                self.enrolled = enrolled
-                    .into_iter()
-                    .map(|s| s.as_fprintd_name().to_string())
-                    .collect();
+                self.enrolled = enrolled.into_iter().collect();
                 self.loading = false;
             }
             FprintEvent::EnrollStarted { slot } => {
@@ -345,8 +335,7 @@ impl App {
                     total_stages,
                     status: prompt.to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
             }
             FprintEvent::EnrollNeedsDeleteBeforeReenroll { slot } => {
@@ -378,7 +367,7 @@ impl App {
                         _ => None,
                     };
                     if let Some(slot) = slot {
-                        self.enrolled.insert(slot.as_fprintd_name().to_string());
+                        self.enrolled.insert(slot);
                         self.toast = Some(Toast {
                             kind: ToastKind::Success,
                             message: format!("Enrolled {}.", slot.label()),
@@ -393,15 +382,13 @@ impl App {
                     if let Some(Modal::Enroll {
                         status,
                         finished_error,
-                        finger_needed,
-                        finger_present,
+                        presence,
                         ..
                     }) = &mut self.modal
                     {
                         *status = msg;
                         *finished_error = true;
-                        *finger_needed = false;
-                        *finger_present = false;
+                        *presence = FingerPresence::default();
                     }
                 } else if let Some(Modal::Enroll { status, .. }) = &mut self.modal {
                     *status = msg;
@@ -418,8 +405,7 @@ impl App {
                     matched_slot: None,
                     status: prompt.to_string(),
                     finished_error: false,
-                    finger_needed: false,
-                    finger_present: false,
+                    presence: FingerPresence::default(),
                 });
             }
             FprintEvent::VerifyFingerSelected { slot } => {
@@ -453,43 +439,29 @@ impl App {
                     if let Some(Modal::Verify {
                         status,
                         finished_error,
-                        finger_needed,
-                        finger_present,
+                        presence,
                         ..
                     }) = &mut self.modal
                     {
                         *status = msg;
                         *finished_error = true;
-                        *finger_needed = false;
-                        *finger_present = false;
+                        *presence = FingerPresence::default();
                     }
                 } else if let Some(Modal::Verify { status, .. }) = &mut self.modal {
                     *status = msg;
                 }
             }
-            FprintEvent::FingerPresenceChanged {
-                finger_needed,
-                finger_present,
-            } => match &mut self.modal {
-                Some(Modal::Enroll {
-                    finger_needed: n,
-                    finger_present: p,
-                    ..
-                })
-                | Some(Modal::Verify {
-                    finger_needed: n,
-                    finger_present: p,
-                    ..
-                }) => {
-                    *n = finger_needed;
-                    *p = finger_present;
+            FprintEvent::FingerPresenceChanged(new_presence) => match &mut self.modal {
+                Some(Modal::Enroll { presence, .. })
+                | Some(Modal::Verify { presence, .. }) => {
+                    *presence = new_presence;
                 }
                 _ => {}
             },
             FprintEvent::DeleteCompleted { slot } => {
                 match slot {
                     Some(s) => {
-                        self.enrolled.remove(s.as_fprintd_name());
+                        self.enrolled.remove(&s);
                         self.toast = Some(Toast {
                             kind: ToastKind::Success,
                             message: format!("Deleted {}.", s.label()),
@@ -514,21 +486,18 @@ impl App {
                     Some(Modal::Enroll {
                         status,
                         finished_error,
-                        finger_needed,
-                        finger_present,
+                        presence,
                         ..
                     })
                     | Some(Modal::Verify {
                         status,
                         finished_error,
-                        finger_needed,
-                        finger_present,
+                        presence,
                         ..
                     }) => {
                         *status = msg.clone();
                         *finished_error = true;
-                        *finger_needed = false;
-                        *finger_present = false;
+                        *presence = FingerPresence::default();
                     }
                     _ => {}
                 }
@@ -692,15 +661,17 @@ mod tests {
             })
         ));
 
-        app.handle_event(FprintEvent::FingerPresenceChanged {
-            finger_needed: true,
-            finger_present: true,
-        });
+        app.handle_event(FprintEvent::FingerPresenceChanged(FingerPresence {
+            needed: true,
+            present: true,
+        }));
         assert!(matches!(
             app.modal,
             Some(Modal::Enroll {
-                finger_needed: true,
-                finger_present: true,
+                presence: FingerPresence {
+                    needed: true,
+                    present: true,
+                },
                 ..
             })
         ));

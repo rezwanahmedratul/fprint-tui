@@ -5,7 +5,7 @@ use zbus::zvariant::OwnedObjectPath;
 use zbus::Connection;
 
 use crate::messages::is_already_enrolled_error;
-use crate::model::{FingerSlot, ReaderInfo, ScanType};
+use crate::model::{FingerPresence, FingerSlot, ReaderInfo, ScanType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyTarget {
@@ -60,10 +60,7 @@ pub enum FprintEvent {
         result: String,
         done: bool,
     },
-    FingerPresenceChanged {
-        finger_needed: bool,
-        finger_present: bool,
-    },
+    FingerPresenceChanged(FingerPresence),
     DeleteCompleted {
         slot: Option<FingerSlot>,
     },
@@ -138,26 +135,26 @@ pub fn spawn_backend(
     cmd_tx
 }
 
-async fn connect_device(conn: &Connection) -> zbus::Result<DeviceProxy<'static>> {
+async fn connect_reader(conn: &Connection) -> zbus::Result<DeviceProxy<'static>> {
     let manager = ManagerProxy::new(conn).await?;
     let path = manager.get_default_device().await?;
     DeviceProxy::builder(conn).path(path)?.build().await
 }
 
 async fn load_state(
-    device: &DeviceProxy<'static>,
+    reader: &DeviceProxy<'static>,
     username: &str,
 ) -> zbus::Result<(ReaderInfo, Vec<FingerSlot>)> {
-    let name = device.name().await?;
-    let scan_type = ScanType::from_fprintd(&device.scan_type().await?);
-    let num_enroll_stages = device.num_enroll_stages().await?.max(0) as u32;
-    let reader = ReaderInfo {
+    let name = reader.name().await?;
+    let scan_type = ScanType::from_fprintd(&reader.scan_type().await?);
+    let num_enroll_stages = reader.num_enroll_stages().await?.max(0) as u32;
+    let info = ReaderInfo {
         name,
         scan_type,
         num_enroll_stages,
     };
 
-    let enrolled = match device.list_enrolled_fingers(username).await {
+    let enrolled = match reader.list_enrolled_fingers(username).await {
         Ok(list) => list
             .into_iter()
             .filter_map(|s| FingerSlot::from_fprintd_name(&s))
@@ -166,17 +163,16 @@ async fn load_state(
         Err(err) => return Err(err),
     };
 
-    Ok((reader, enrolled))
+    Ok((info, enrolled))
 }
 
 struct WorkerState {
     username: String,
     conn: Option<Connection>,
-    device: Option<DeviceProxy<'static>>,
+    reader: Option<DeviceProxy<'static>>,
     claimed: bool,
     active_op: ActiveOp,
-    finger_needed: bool,
-    finger_present: bool,
+    presence: FingerPresence,
     event_tx: mpsc::UnboundedSender<FprintEvent>,
 }
 
@@ -185,11 +181,10 @@ impl WorkerState {
         Self {
             username,
             conn: None,
-            device: None,
+            reader: None,
             claimed: false,
             active_op: ActiveOp::None,
-            finger_needed: false,
-            finger_present: false,
+            presence: FingerPresence::default(),
             event_tx,
         }
     }
@@ -198,9 +193,9 @@ impl WorkerState {
         let _ = self.event_tx.send(event);
     }
 
-    async fn ensure_device(&mut self) -> zbus::Result<DeviceProxy<'static>> {
-        if let Some(device) = &self.device {
-            return Ok(device.clone());
+    async fn ensure_reader(&mut self) -> zbus::Result<DeviceProxy<'static>> {
+        if let Some(reader) = &self.reader {
+            return Ok(reader.clone());
         }
         let conn = match &self.conn {
             Some(c) => c.clone(),
@@ -210,53 +205,85 @@ impl WorkerState {
                 c
             }
         };
-        let device = connect_device(&conn).await?;
-        self.device = Some(device.clone());
-        Ok(device)
+        let reader = connect_reader(&conn).await?;
+        self.reader = Some(reader.clone());
+        Ok(reader)
     }
 
-    async fn ensure_claimed(&mut self) -> zbus::Result<DeviceProxy<'static>> {
-        let device = self.ensure_device().await?;
+    async fn claim_or_error(&mut self) -> Option<DeviceProxy<'static>> {
+        let reader = match self.ensure_reader().await {
+            Ok(r) => r,
+            Err(err) => {
+                self.emit(FprintEvent::Error {
+                    raw: err.to_string(),
+                });
+                self.emit(FprintEvent::ClaimReleased);
+                return None;
+            }
+        };
         if !self.claimed {
-            device.claim(&self.username).await?;
+            if let Err(err) = reader.claim(&self.username).await {
+                self.emit(FprintEvent::Error {
+                    raw: err.to_string(),
+                });
+                self.emit(FprintEvent::ClaimReleased);
+                return None;
+            }
             self.claimed = true;
         }
-        Ok(device)
+        Some(reader)
+    }
+
+    async fn begin_active_op(
+        &mut self,
+        reader: &DeviceProxy<'static>,
+        op: ActiveOp,
+        started_event: FprintEvent,
+    ) {
+        self.active_op = op;
+        self.presence = FingerPresence {
+            needed: reader.finger_needed().await.unwrap_or(false),
+            present: reader.finger_present().await.unwrap_or(false),
+        };
+        self.emit(started_event);
+        self.emit(FprintEvent::FingerPresenceChanged(self.presence));
     }
 
     async fn stop_and_release(&mut self) {
-        if let Some(device) = self.device.clone() {
+        if let Some(reader) = self.reader.clone() {
             match self.active_op {
                 ActiveOp::Enroll => {
-                    let _ = device.enroll_stop().await;
+                    let _ = reader.enroll_stop().await;
                 }
                 ActiveOp::Verify => {
-                    let _ = device.verify_stop().await;
+                    let _ = reader.verify_stop().await;
                 }
                 ActiveOp::None => {}
             }
             self.active_op = ActiveOp::None;
 
             if self.claimed {
-                let _ = device.release().await;
+                let _ = reader.release().await;
                 self.claimed = false;
             }
         } else {
             self.active_op = ActiveOp::None;
             self.claimed = false;
         }
-        self.finger_needed = false;
-        self.finger_present = false;
+        self.presence = FingerPresence::default();
         self.emit(FprintEvent::ClaimReleased);
     }
 
     async fn handle_refresh(&mut self) {
         self.stop_and_release().await;
-        self.device = None;
-        match self.ensure_device().await {
-            Ok(device) => match load_state(&device, &self.username).await {
-                Ok((reader, enrolled)) => {
-                    self.emit(FprintEvent::Loaded { reader, enrolled });
+        self.reader = None;
+        match self.ensure_reader().await {
+            Ok(reader) => match load_state(&reader, &self.username).await {
+                Ok((info, enrolled)) => {
+                    self.emit(FprintEvent::Loaded {
+                        reader: info,
+                        enrolled,
+                    });
                 }
                 Err(err) => {
                     self.emit(FprintEvent::Error {
@@ -274,18 +301,11 @@ impl WorkerState {
     }
 
     async fn start_enroll(&mut self, slot: FingerSlot) {
-        let device = match self.ensure_claimed().await {
-            Ok(d) => d,
-            Err(err) => {
-                self.emit(FprintEvent::Error {
-                    raw: err.to_string(),
-                });
-                self.emit(FprintEvent::ClaimReleased);
-                return;
-            }
+        let Some(reader) = self.claim_or_error().await else {
+            return;
         };
 
-        if let Err(err) = device.enroll_start(slot.as_fprintd_name()).await {
+        if let Err(err) = reader.enroll_start(slot.as_fprintd_name()).await {
             let raw = err.to_string();
             if is_already_enrolled_error(&raw) {
                 self.emit(FprintEvent::EnrollNeedsDeleteBeforeReenroll { slot });
@@ -296,94 +316,59 @@ impl WorkerState {
             return;
         }
 
-        self.active_op = ActiveOp::Enroll;
-        self.finger_needed = device.finger_needed().await.unwrap_or(false);
-        self.finger_present = device.finger_present().await.unwrap_or(false);
-        self.emit(FprintEvent::EnrollStarted { slot });
-        self.emit(FprintEvent::FingerPresenceChanged {
-            finger_needed: self.finger_needed,
-            finger_present: self.finger_present,
-        });
+        self.begin_active_op(&reader, ActiveOp::Enroll, FprintEvent::EnrollStarted { slot })
+            .await;
     }
 
     async fn confirm_reenroll_delete_and_start(&mut self, slot: FingerSlot) {
-        let device = match self.ensure_claimed().await {
-            Ok(d) => d,
-            Err(err) => {
-                self.emit(FprintEvent::Error {
-                    raw: err.to_string(),
-                });
-                self.emit(FprintEvent::ClaimReleased);
-                return;
-            }
+        let Some(reader) = self.claim_or_error().await else {
+            return;
         };
 
-        if let Err(err) = device.delete_enrolled_finger(slot.as_fprintd_name()).await {
+        if let Err(err) = reader.delete_enrolled_finger(slot.as_fprintd_name()).await {
             let raw = err.to_string();
             self.stop_and_release().await;
             self.emit(FprintEvent::Error { raw });
             return;
         }
 
-        if let Err(err) = device.enroll_start(slot.as_fprintd_name()).await {
+        if let Err(err) = reader.enroll_start(slot.as_fprintd_name()).await {
             let raw = err.to_string();
             self.stop_and_release().await;
             self.emit(FprintEvent::Error { raw });
             return;
         }
 
-        self.active_op = ActiveOp::Enroll;
-        self.finger_needed = device.finger_needed().await.unwrap_or(false);
-        self.finger_present = device.finger_present().await.unwrap_or(false);
-        self.emit(FprintEvent::EnrollStarted { slot });
-        self.emit(FprintEvent::FingerPresenceChanged {
-            finger_needed: self.finger_needed,
-            finger_present: self.finger_present,
-        });
+        self.begin_active_op(&reader, ActiveOp::Enroll, FprintEvent::EnrollStarted { slot })
+            .await;
     }
 
     async fn start_verify(&mut self, target: VerifyTarget) {
-        let device = match self.ensure_claimed().await {
-            Ok(d) => d,
-            Err(err) => {
-                self.emit(FprintEvent::Error {
-                    raw: err.to_string(),
-                });
-                self.emit(FprintEvent::ClaimReleased);
-                return;
-            }
+        let Some(reader) = self.claim_or_error().await else {
+            return;
         };
 
-        if let Err(err) = device.verify_start(target.as_fprintd_name()).await {
+        if let Err(err) = reader.verify_start(target.as_fprintd_name()).await {
             let raw = err.to_string();
             self.stop_and_release().await;
             self.emit(FprintEvent::Error { raw });
             return;
         }
 
-        self.active_op = ActiveOp::Verify;
-        self.finger_needed = device.finger_needed().await.unwrap_or(false);
-        self.finger_present = device.finger_present().await.unwrap_or(false);
-        self.emit(FprintEvent::VerifyStarted { target });
-        self.emit(FprintEvent::FingerPresenceChanged {
-            finger_needed: self.finger_needed,
-            finger_present: self.finger_present,
-        });
+        self.begin_active_op(
+            &reader,
+            ActiveOp::Verify,
+            FprintEvent::VerifyStarted { target },
+        )
+        .await;
     }
 
     async fn delete_finger(&mut self, slot: FingerSlot) {
-        let device = match self.ensure_claimed().await {
-            Ok(d) => d,
-            Err(err) => {
-                self.emit(FprintEvent::Error {
-                    raw: err.to_string(),
-                });
-                self.emit(FprintEvent::ClaimReleased);
-                return;
-            }
+        let Some(reader) = self.claim_or_error().await else {
+            return;
         };
 
-        let result = device.delete_enrolled_finger(slot.as_fprintd_name()).await;
+        let result = reader.delete_enrolled_finger(slot.as_fprintd_name()).await;
         self.stop_and_release().await;
         match result {
             Ok(()) => self.emit(FprintEvent::DeleteCompleted { slot: Some(slot) }),
@@ -394,18 +379,11 @@ impl WorkerState {
     }
 
     async fn delete_all(&mut self) {
-        let device = match self.ensure_claimed().await {
-            Ok(d) => d,
-            Err(err) => {
-                self.emit(FprintEvent::Error {
-                    raw: err.to_string(),
-                });
-                self.emit(FprintEvent::ClaimReleased);
-                return;
-            }
+        let Some(reader) = self.claim_or_error().await else {
+            return;
         };
 
-        let result = device.delete_enrolled_fingers2().await;
+        let result = reader.delete_enrolled_fingers2().await;
         self.stop_and_release().await;
         match result {
             Ok(()) => self.emit(FprintEvent::DeleteCompleted { slot: None }),
@@ -423,7 +401,7 @@ async fn run_worker(
 ) {
     let mut state = WorkerState::new(username, event_tx);
 
-    // Streams are rebuilt whenever we connect/refresh the device proxy.
+    // Streams are rebuilt whenever we connect/refresh the reader proxy.
     let mut enroll_stream: Option<EnrollStatusStream> = None;
     let mut verify_stream: Option<VerifyStatusStream> = None;
     let mut verify_finger_stream: Option<VerifyFingerSelectedStream> = None;
@@ -431,21 +409,21 @@ async fn run_worker(
     let mut present_stream: Option<zbus::proxy::PropertyStream<'static, bool>> = None;
 
     loop {
-        if let Some(device) = state.device.clone() {
+        if let Some(reader) = state.reader.clone() {
             if enroll_stream.is_none() {
-                enroll_stream = device.receive_enroll_status().await.ok();
+                enroll_stream = reader.receive_enroll_status().await.ok();
             }
             if verify_stream.is_none() {
-                verify_stream = device.receive_verify_status().await.ok();
+                verify_stream = reader.receive_verify_status().await.ok();
             }
             if verify_finger_stream.is_none() {
-                verify_finger_stream = device.receive_verify_finger_selected().await.ok();
+                verify_finger_stream = reader.receive_verify_finger_selected().await.ok();
             }
             if needed_stream.is_none() {
-                needed_stream = Some(device.receive_finger_needed_changed().await);
+                needed_stream = Some(reader.receive_finger_needed_changed().await);
             }
             if present_stream.is_none() {
-                present_stream = Some(device.receive_finger_present_changed().await);
+                present_stream = Some(reader.receive_finger_present_changed().await);
             }
         } else {
             enroll_stream = None;
@@ -545,11 +523,8 @@ async fn run_worker(
                 }
             }, if state.active_op != ActiveOp::None => {
                 if let Ok(val) = change.get().await {
-                    state.finger_needed = val;
-                    state.emit(FprintEvent::FingerPresenceChanged {
-                        finger_needed: state.finger_needed,
-                        finger_present: state.finger_present,
-                    });
+                    state.presence.needed = val;
+                    state.emit(FprintEvent::FingerPresenceChanged(state.presence));
                 }
             }
             Some(change) = async {
@@ -559,11 +534,8 @@ async fn run_worker(
                 }
             }, if state.active_op != ActiveOp::None => {
                 if let Ok(val) = change.get().await {
-                    state.finger_present = val;
-                    state.emit(FprintEvent::FingerPresenceChanged {
-                        finger_needed: state.finger_needed,
-                        finger_present: state.finger_present,
-                    });
+                    state.presence.present = val;
+                    state.emit(FprintEvent::FingerPresenceChanged(state.presence));
                 }
             }
         }
