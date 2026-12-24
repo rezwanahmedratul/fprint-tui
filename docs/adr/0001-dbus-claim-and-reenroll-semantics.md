@@ -14,7 +14,7 @@ Separately, leaving a reader claimed while idle breaks concurrent consumers (`su
 
 ## Decision
 
-1. **Direct D-Bus via `zbus`**: Speak directly to `net.reactivated.Fprint.Manager` and `net.reactivated.Fprint.Device` over async `zbus` + minimal `tokio`. Wrap D-Bus access behind a trait so the application state machine is unit-testable without fingerprint hardware.
+1. **Direct D-Bus via `zbus`**: Speak directly to `net.reactivated.Fprint.Manager` and `net.reactivated.Fprint.Device` over async `zbus` + minimal `tokio`. Isolate D-Bus I/O in an async worker behind a `BackendCommand` / `FprintEvent` message boundary so the application state machine (`app.rs`) is pure and unit-testable without fingerprint hardware.
 2. **Per-operation Claim lifetime**: Only call `Claim` when an active operation (`Enroll`, `Verify`, `Delete`) begins, and always call `Release` (after `EnrollStop`/`VerifyStop` if active) when returning to idle or exiting (including `Ctrl+C` and terminal cleanup).
 3. **Non-destructive Re-enroll**: Try `EnrollStart(finger)` directly first. Only if `fprintd` rejects the call because the slot is already enrolled, prompt the user with an explicit confirmation defaulting to Cancel before calling `DeleteEnrolledFinger(finger)` and restarting enrollment.
 
