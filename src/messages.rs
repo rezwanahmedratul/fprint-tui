@@ -1,17 +1,56 @@
-pub fn enroll_status_message(_result: &str) -> &'static str {
-    todo!()
+pub fn enroll_status_message(result: &str) -> &'static str {
+    match result {
+        "enroll-stage-passed" => "Scan accepted. Lift and scan again.",
+        "enroll-completed" => "Enrollment completed.",
+        "enroll-retry-scan" => "Scan not recognized. Please try again.",
+        "enroll-swipe-too-short" => "Swipe was too short. Try a slower, fuller swipe.",
+        "enroll-finger-not-centered" => "Finger was not centered. Please center it on the reader.",
+        "enroll-remove-and-retry" => "Please remove your finger and try again.",
+        "enroll-duplicate" => "This finger is already enrolled in another slot.",
+        "enroll-data-full" => "Reader storage is full. Delete an enrolled print first.",
+        "enroll-disconnected" => "Reader was disconnected during enrollment.",
+        "enroll-unknown-error" => "Enrollment failed due to an unknown reader error.",
+        _ => "Enrollment status updated.",
+    }
 }
 
-pub fn verify_status_message(_result: &str) -> &'static str {
-    todo!()
+pub fn verify_status_message(result: &str) -> &'static str {
+    match result {
+        "verify-match" => "Fingerprint matched.",
+        "verify-no-match" => "Fingerprint did not match.",
+        "verify-retry-scan" => "Scan not recognized. Please try again.",
+        "verify-swipe-too-short" => "Swipe was too short. Try a slower, fuller swipe.",
+        "verify-finger-not-centered" => "Finger was not centered. Please center it on the reader.",
+        "verify-remove-and-retry" => "Please remove your finger and try again.",
+        "verify-disconnected" => "Reader was disconnected during verification.",
+        "verify-unknown-error" => "Verification failed due to an unknown reader error.",
+        _ => "Verification status updated.",
+    }
 }
 
-pub fn error_message(_raw: &str) -> String {
-    todo!()
+pub fn error_message(raw: &str) -> String {
+    if raw.contains("AlreadyInUse") {
+        "Reader is currently in use by another application (e.g. sudo or lockscreen).".to_string()
+    } else if raw.contains("PermissionDenied") {
+        "Permission denied by fprintd / Polkit.".to_string()
+    } else if raw.contains("NoEnrolledPrints") {
+        "No enrolled fingerprints found for this user.".to_string()
+    } else if raw.contains("NoSuchDevice") {
+        "No default fingerprint reader found.".to_string()
+    } else if raw.contains("AlreadyEnrolled") {
+        "This finger slot is already enrolled.".to_string()
+    } else if raw.contains("ClaimDevice") {
+        "Reader is not claimed for this operation.".to_string()
+    } else {
+        raw.to_string()
+    }
 }
 
-pub fn is_already_enrolled_error(_raw: &str) -> bool {
-    todo!()
+pub fn is_already_enrolled_error(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    raw.contains("AlreadyEnrolled")
+        || raw.contains("enroll-duplicate")
+        || lower.contains("already enrolled")
 }
 
 #[cfg(test)]

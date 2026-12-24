@@ -37,32 +37,80 @@ impl FingerSlot {
         Self { hand, finger }
     }
 
-    pub fn as_fprintd_name(self) -> &'static str {
-        todo!()
+    pub const fn as_fprintd_name(self) -> &'static str {
+        match (self.hand, self.finger) {
+            (Hand::Left, Finger::Thumb) => "left-thumb",
+            (Hand::Left, Finger::Index) => "left-index-finger",
+            (Hand::Left, Finger::Middle) => "left-middle-finger",
+            (Hand::Left, Finger::Ring) => "left-ring-finger",
+            (Hand::Left, Finger::Little) => "left-little-finger",
+            (Hand::Right, Finger::Thumb) => "right-thumb",
+            (Hand::Right, Finger::Index) => "right-index-finger",
+            (Hand::Right, Finger::Middle) => "right-middle-finger",
+            (Hand::Right, Finger::Ring) => "right-ring-finger",
+            (Hand::Right, Finger::Little) => "right-little-finger",
+        }
     }
 
-    pub fn from_fprintd_name(_name: &str) -> Option<Self> {
-        todo!()
+    pub fn from_fprintd_name(name: &str) -> Option<Self> {
+        match name {
+            "left-thumb" => Some(Self::new(Hand::Left, Finger::Thumb)),
+            "left-index-finger" => Some(Self::new(Hand::Left, Finger::Index)),
+            "left-middle-finger" => Some(Self::new(Hand::Left, Finger::Middle)),
+            "left-ring-finger" => Some(Self::new(Hand::Left, Finger::Ring)),
+            "left-little-finger" => Some(Self::new(Hand::Left, Finger::Little)),
+            "right-thumb" => Some(Self::new(Hand::Right, Finger::Thumb)),
+            "right-index-finger" => Some(Self::new(Hand::Right, Finger::Index)),
+            "right-middle-finger" => Some(Self::new(Hand::Right, Finger::Middle)),
+            "right-ring-finger" => Some(Self::new(Hand::Right, Finger::Ring)),
+            "right-little-finger" => Some(Self::new(Hand::Right, Finger::Little)),
+            _ => None,
+        }
     }
 
-    pub fn label(self) -> &'static str {
-        todo!()
+    pub const fn label(self) -> &'static str {
+        match (self.hand, self.finger) {
+            (Hand::Left, Finger::Thumb) => "Left Thumb",
+            (Hand::Left, Finger::Index) => "Left Index",
+            (Hand::Left, Finger::Middle) => "Left Middle",
+            (Hand::Left, Finger::Ring) => "Left Ring",
+            (Hand::Left, Finger::Little) => "Left Little",
+            (Hand::Right, Finger::Thumb) => "Right Thumb",
+            (Hand::Right, Finger::Index) => "Right Index",
+            (Hand::Right, Finger::Middle) => "Right Middle",
+            (Hand::Right, Finger::Ring) => "Right Ring",
+            (Hand::Right, Finger::Little) => "Right Little",
+        }
     }
 
-    pub fn move_left(self) -> Self {
-        todo!()
+    pub const fn move_left(self) -> Self {
+        Self::new(Hand::Left, self.finger)
     }
 
-    pub fn move_right(self) -> Self {
-        todo!()
+    pub const fn move_right(self) -> Self {
+        Self::new(Hand::Right, self.finger)
     }
 
-    pub fn move_up(self) -> Self {
-        todo!()
+    pub const fn move_up(self) -> Self {
+        let finger = match self.finger {
+            Finger::Thumb => Finger::Thumb,
+            Finger::Index => Finger::Thumb,
+            Finger::Middle => Finger::Index,
+            Finger::Ring => Finger::Middle,
+            Finger::Little => Finger::Ring,
+        };
+        Self::new(self.hand, finger)
     }
 
-    pub fn move_down(self) -> Self {
-        todo!()
+    pub const fn move_down(self) -> Self {
+        let finger = match self.finger {
+            Finger::Thumb => Finger::Index,
+            Finger::Index => Finger::Middle,
+            Finger::Middle => Finger::Ring,
+            Finger::Ring => Finger::Little,
+            Finger::Little => Finger::Little,
+        };
+        Self::new(self.hand, finger)
     }
 }
 
@@ -73,16 +121,25 @@ pub enum ScanType {
 }
 
 impl ScanType {
-    pub fn from_fprintd(_s: &str) -> Self {
-        todo!()
+    pub fn from_fprintd(s: &str) -> Self {
+        match s {
+            "swipe" => Self::Swipe,
+            _ => Self::Press,
+        }
     }
 
-    pub fn as_str(self) -> &'static str {
-        todo!()
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Swipe => "swipe",
+        }
     }
 
-    pub fn prompt(self) -> &'static str {
-        todo!()
+    pub const fn prompt(self) -> &'static str {
+        match self {
+            Self::Press => "Press finger firmly on the reader",
+            Self::Swipe => "Swipe finger steadily across the reader",
+        }
     }
 }
 
