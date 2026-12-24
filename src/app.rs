@@ -353,7 +353,7 @@ impl App {
                 self.modal = Some(Modal::Confirm {
                     action: ConfirmAction::ReenrollDeleteFirst(slot),
                     prompt: format!(
-                        "This reader requires deleting {} before re-enrolling. Delete existing print and start scanning?",
+                        "This reader requires deleting {} before re-enrolling. Delete existing print and start scanning? [y/N]",
                         slot.label()
                     ),
                     selected_yes: false,
@@ -510,8 +510,27 @@ impl App {
             FprintEvent::Error { raw } => {
                 let msg = error_message(&raw);
                 self.loading = false;
-                if matches!(self.modal, Some(Modal::Enroll { .. } | Modal::Verify { .. })) {
-                    self.modal = None;
+                match &mut self.modal {
+                    Some(Modal::Enroll {
+                        status,
+                        finished_error,
+                        finger_needed,
+                        finger_present,
+                        ..
+                    })
+                    | Some(Modal::Verify {
+                        status,
+                        finished_error,
+                        finger_needed,
+                        finger_present,
+                        ..
+                    }) => {
+                        *status = msg.clone();
+                        *finished_error = true;
+                        *finger_needed = false;
+                        *finger_present = false;
+                    }
+                    _ => {}
                 }
                 self.toast = Some(Toast {
                     kind: ToastKind::Error,

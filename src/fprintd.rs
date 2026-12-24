@@ -505,6 +505,7 @@ async fn run_worker(
                     let done = args.done;
                     state.emit(FprintEvent::EnrollStatus { result, done });
                     if done {
+                        state.active_op = ActiveOp::None;
                         state.stop_and_release().await;
                     }
                 }
@@ -520,6 +521,7 @@ async fn run_worker(
                     let done = args.done;
                     state.emit(FprintEvent::VerifyStatus { result, done });
                     if done {
+                        state.active_op = ActiveOp::None;
                         state.stop_and_release().await;
                     }
                 }

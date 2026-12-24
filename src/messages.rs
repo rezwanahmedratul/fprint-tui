@@ -48,9 +48,7 @@ pub fn error_message(raw: &str) -> String {
 
 pub fn is_already_enrolled_error(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    raw.contains("AlreadyEnrolled")
-        || raw.contains("enroll-duplicate")
-        || lower.contains("already enrolled")
+    raw.contains("AlreadyEnrolled") || lower.contains("already enrolled")
 }
 
 #[cfg(test)]
@@ -113,8 +111,8 @@ mod tests {
         assert!(error_message("some unexpected dbus failure").contains("unexpected dbus failure"));
 
         assert!(is_already_enrolled_error("net.reactivated.Fprint.Error.AlreadyEnrolled"));
-        assert!(is_already_enrolled_error("enroll-duplicate"));
         assert!(is_already_enrolled_error("Finger already enrolled"));
+        assert!(!is_already_enrolled_error("enroll-duplicate"));
         assert!(!is_already_enrolled_error("net.reactivated.Fprint.Error.AlreadyInUse"));
     }
 }
