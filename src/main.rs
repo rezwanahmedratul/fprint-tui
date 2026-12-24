@@ -25,6 +25,14 @@ use crate::fprintd::{spawn_backend, BackendCommand};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+struct BackendGuard(mpsc::UnboundedSender<BackendCommand>);
+
+impl Drop for BackendGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(BackendCommand::Shutdown);
+    }
+}
+
 struct TerminalGuard;
 
 impl TerminalGuard {
@@ -115,6 +123,7 @@ async fn main() {
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let cmd_tx = spawn_backend(current_username(), event_tx);
+    let _backend_guard = BackendGuard(cmd_tx.clone());
     let _ = cmd_tx.send(BackendCommand::Refresh);
 
     let mut app = App::new();
