@@ -20,6 +20,7 @@ pub struct FingerSlot {
 }
 
 impl FingerSlot {
+    #[cfg(test)]
     pub const ALL: [Self; 10] = [
         Self::new(Hand::Left, Finger::Thumb),
         Self::new(Hand::Left, Finger::Index),

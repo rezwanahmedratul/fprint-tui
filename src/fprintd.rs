@@ -530,10 +530,10 @@ async fn run_worker(
                     None => std::future::pending().await,
                 }
             }, if state.active_op == ActiveOp::Verify => {
-                if let Ok(args) = signal.args() {
-                    if let Some(slot) = FingerSlot::from_fprintd_name(&args.finger_name) {
-                        state.emit(FprintEvent::VerifyFingerSelected { slot });
-                    }
+                if let Ok(args) = signal.args()
+                    && let Some(slot) = FingerSlot::from_fprintd_name(&args.finger_name)
+                {
+                    state.emit(FprintEvent::VerifyFingerSelected { slot });
                 }
             }
             Some(change) = async {
