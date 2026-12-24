@@ -94,7 +94,7 @@ trait Device {
     fn delete_enrolled_finger(&self, finger_name: &str) -> zbus::Result<()>;
     fn delete_enrolled_fingers2(&self) -> zbus::Result<()>;
 
-    #[zbus(property)]
+    #[zbus(property, name = "name")]
     fn name(&self) -> zbus::Result<String>;
 
     #[zbus(property, name = "scan-type")]
